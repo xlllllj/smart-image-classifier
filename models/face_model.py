@@ -94,8 +94,8 @@ class FaceDetector:
     def find_matching_face_with_body(self, face_encoding: np.ndarray, body_embedding: np.ndarray) -> Optional[int]:
         """查找匹配的已知人脸（结合身体区域特征）
         1. 先比较身体区域相似度（阈值30%）
-        2. 如果身体相似度>30%，进一步比较脸部特征（阈值45%）
-        3. 如果脸部特征未达到阈值，使用CLIP比较服装背景（阈值50%）
+        2. 如果身体相似度>30%，进一步比较脸部特征（阈值30%）
+        3. 如果脸部特征未达到阈值，使用CLIP比较服装背景（阈值70%）
         """
         if not self.known_faces:
             return None
@@ -111,14 +111,14 @@ class FaceDetector:
                 known_face = self.known_faces[i]
                 face_similarity = self._compute_cosine_similarity(face_encoding, known_face)
                 
-                if face_similarity > 0.45:  # 人脸特征相似度阈值45%
+                if face_similarity > 0.3:  # 人脸特征相似度阈值30%
                     return self.known_face_ids[i]
                 
                 # 第三步：脸部特征未达到阈值，使用CLIP比较服装背景
                 if clip_classifier and body_embedding is not None:
                     # 比较身体区域的CLIP embedding（包含服装、背景等信息）
                     clip_similarity = self._compute_cosine_similarity(body_embedding, known_body)
-                    if clip_similarity > 0.5:  # CLIP相似度阈值50%
+                    if clip_similarity > 0.7:  # CLIP相似度阈值70%
                         return self.known_face_ids[i]
         
         return None

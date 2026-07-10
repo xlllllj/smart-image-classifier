@@ -24,6 +24,7 @@ class ImageOrganizer:
         """
         整理图片到输出目录
         输出结构: 输出目录/当天日期/拍摄日期/类别/图片
+        RAW格式照片单独放在"类别_raw"文件夹
         如果某类别下有多组照片，创建数字编号的子目录
         合照统一放在"合照"文件夹
         返回: {"目标路径": ["源文件路径", ...]}
@@ -47,80 +48,111 @@ class ImageOrganizer:
             
             # 按类别遍历
             for category, group_items in category_groups.items():
-                category_dir = date_dir / safe_filename(category)
+                # 分离RAW和非RAW格式
+                raw_items = []
+                non_raw_items = []
                 
-                # 合照特殊处理：统一放在"合照"文件夹，不创建子目录
-                if category == "合照":
-                    category_dir.mkdir(parents=True, exist_ok=True)
-                    for group_results in group_items:
-                        for result in group_results:
-                            current += 1
-                            dst_path = get_unique_filename(str(category_dir), result.file_name)
-                            
-                            try:
-                                shutil.copy2(result.file_path, dst_path)
-                                self.organized_count += 1
-                                
-                                if dst_path not in organized_files:
-                                    organized_files[dst_path] = []
-                                organized_files[dst_path].append(result.file_path)
-                                
-                                if callback:
-                                    callback(current, total, f"已整理: {result.file_name}")
-                            except Exception as e:
-                                self.skipped_count += 1
-                                print(f"复制文件失败: {result.file_path}, 错误: {e}")
-                                if callback:
-                                    callback(current, total, f"跳过: {result.file_name}")
-                elif len(group_items) == 1:
-                    # 只有一组照片，直接放在类别目录下
-                    for result in group_items[0]:
-                        current += 1
-                        dst_path = get_unique_filename(str(category_dir), result.file_name)
-                        
-                        try:
-                            category_dir.mkdir(parents=True, exist_ok=True)
-                            shutil.copy2(result.file_path, dst_path)
-                            self.organized_count += 1
-                            
-                            if dst_path not in organized_files:
-                                organized_files[dst_path] = []
-                            organized_files[dst_path].append(result.file_path)
-                            
-                            if callback:
-                                callback(current, total, f"已整理: {result.file_name}")
-                        except Exception as e:
-                            self.skipped_count += 1
-                            print(f"复制文件失败: {result.file_path}, 错误: {e}")
-                            if callback:
-                                callback(current, total, f"跳过: {result.file_name}")
-                else:
-                    # 有多组照片，创建数字编号的子目录
-                    for group_idx, group_results in enumerate(group_items, 1):
-                        group_dir = category_dir / str(group_idx)
-                        group_dir.mkdir(parents=True, exist_ok=True)
-                        
-                        for result in group_results:
-                            current += 1
-                            dst_path = get_unique_filename(str(group_dir), result.file_name)
-                            
-                            try:
-                                shutil.copy2(result.file_path, dst_path)
-                                self.organized_count += 1
-                                
-                                if dst_path not in organized_files:
-                                    organized_files[dst_path] = []
-                                organized_files[dst_path].append(result.file_path)
-                                
-                                if callback:
-                                    callback(current, total, f"已整理: {result.file_name}")
-                            except Exception as e:
-                                self.skipped_count += 1
-                                print(f"复制文件失败: {result.file_path}, 错误: {e}")
-                                if callback:
-                                    callback(current, total, f"跳过: {result.file_name}")
+                for group_results in group_items:
+                    raw_group = []
+                    non_raw_group = []
+                    for result in group_results:
+                        if is_raw_format(result.file_path):
+                            raw_group.append(result)
+                        else:
+                            non_raw_group.append(result)
+                    
+                    if raw_group:
+                        raw_items.append(raw_group)
+                    if non_raw_group:
+                        non_raw_items.append(non_raw_group)
+                
+                # 处理非RAW格式
+                if non_raw_items:
+                    category_dir = date_dir / safe_filename(category)
+                    current = self._process_items(non_raw_items, category_dir, organized_files, current, total, callback)
+                
+                # 处理RAW格式
+                if raw_items:
+                    raw_category_dir = date_dir / safe_filename(f"{category}_raw")
+                    current = self._process_items(raw_items, raw_category_dir, organized_files, current, total, callback)
         
         return organized_files
+    
+    def _process_items(self, items: List[List[ImageAnalysisResult]], category_dir: Path, 
+                      organized_files: Dict[str, List[str]], current: int, total: int,
+                      callback: Optional[Callable[[int, int, str], None]] = None) -> int:
+        """处理一组图片"""
+        # 合照特殊处理：统一放在"合照"文件夹，不创建子目录
+        if len(items) == 1 and len(items[0]) > 0 and items[0][0].category == "合照":
+            category_dir.mkdir(parents=True, exist_ok=True)
+            for result in items[0]:
+                current += 1
+                dst_path = get_unique_filename(str(category_dir), result.file_name)
+                
+                try:
+                    shutil.copy2(result.file_path, dst_path)
+                    self.organized_count += 1
+                    
+                    if dst_path not in organized_files:
+                        organized_files[dst_path] = []
+                    organized_files[dst_path].append(result.file_path)
+                    
+                    if callback:
+                        callback(current, total, f"已整理: {result.file_name}")
+                except Exception as e:
+                    self.skipped_count += 1
+                    print(f"复制文件失败: {result.file_path}, 错误: {e}")
+                    if callback:
+                        callback(current, total, f"跳过: {result.file_name}")
+        elif len(items) == 1:
+            # 只有一组照片，直接放在类别目录下
+            for result in items[0]:
+                current += 1
+                dst_path = get_unique_filename(str(category_dir), result.file_name)
+                
+                try:
+                    category_dir.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(result.file_path, dst_path)
+                    self.organized_count += 1
+                    
+                    if dst_path not in organized_files:
+                        organized_files[dst_path] = []
+                    organized_files[dst_path].append(result.file_path)
+                    
+                    if callback:
+                        callback(current, total, f"已整理: {result.file_name}")
+                except Exception as e:
+                    self.skipped_count += 1
+                    print(f"复制文件失败: {result.file_path}, 错误: {e}")
+                    if callback:
+                        callback(current, total, f"跳过: {result.file_name}")
+        else:
+            # 有多组照片，创建数字编号的子目录
+            for group_idx, group_results in enumerate(items, 1):
+                group_dir = category_dir / str(group_idx)
+                group_dir.mkdir(parents=True, exist_ok=True)
+                
+                for result in group_results:
+                    current += 1
+                    dst_path = get_unique_filename(str(group_dir), result.file_name)
+                    
+                    try:
+                        shutil.copy2(result.file_path, dst_path)
+                        self.organized_count += 1
+                        
+                        if dst_path not in organized_files:
+                            organized_files[dst_path] = []
+                        organized_files[dst_path].append(result.file_path)
+                        
+                        if callback:
+                            callback(current, total, f"已整理: {result.file_name}")
+                    except Exception as e:
+                        self.skipped_count += 1
+                        print(f"复制文件失败: {result.file_path}, 错误: {e}")
+                        if callback:
+                            callback(current, total, f"跳过: {result.file_name}")
+        
+        return current
     
     def _group_by_date_category_groupid(self, results: List[ImageAnalysisResult]) -> Dict[str, Dict[str, List[List[ImageAnalysisResult]]]]:
         """按拍摄日期、类别、group_id分组
